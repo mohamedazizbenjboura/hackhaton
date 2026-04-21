@@ -1,0 +1,563 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>COMBAT_IDE // Team {{ team_id }}</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+    <style>
+        :root {
+            --bg: #05070a;
+            --panel: rgba(10, 15, 25, 0.9);
+            --border: #1a2a3a;
+            --primary: #00f2ff;
+            --secondary: #7000ff;
+            --danger: #ff003c;
+            --success: #00ff88;
+            --text: #e0e6ed;
+            --muted: #6272a4;
+            --accent: #f1fa8c;
+        }
+
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            background: var(--bg);
+            color: var(--text);
+            font-family: 'JetBrains Mono', 'Fira Code', monospace;
+            height: 100vh;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        /* --- CRT & Matrix Effects --- */
+        body::before {
+            content: " ";
+            display: block;
+            position: absolute;
+            top: 0; left: 0; bottom: 0; right: 0;
+            background: linear-gradient(rgba(18, 16, 16, 0) 50%, rgba(0, 0, 0, 0.25) 50%), linear-gradient(90deg, rgba(255, 0, 0, 0.06), rgba(0, 255, 0, 0.02), rgba(0, 0, 255, 0.06));
+            z-index: 1000;
+            background-size: 100% 3px, 3px 100%;
+            pointer-events: none;
+        }
+
+        @keyframes glitch {
+            0% { transform: translate(0); }
+            20% { transform: translate(-2px, 2px); }
+            40% { transform: translate(-2px, -2px); }
+            60% { transform: translate(2px, 2px); }
+            80% { transform: translate(2px, -2px); }
+            100% { transform: translate(0); }
+        }
+
+        .glitch-active { animation: glitch 0.2s infinite; border-color: var(--danger) !important; }
+
+        /* --- Layout --- */
+        .top-bar {
+            height: 50px;
+            background: #0a0f19;
+            border-bottom: 1px solid var(--border);
+            display: flex;
+            align-items: center;
+            padding: 0 20px;
+            justify-content: space-between;
+            box-shadow: 0 0 20px rgba(0, 242, 255, 0.1);
+        }
+
+        .top-bar .brand {
+            font-weight: bold;
+            letter-spacing: 2px;
+            color: var(--primary);
+            text-shadow: 0 0 10px var(--primary);
+        }
+
+        .main-container {
+            flex: 1;
+            display: grid;
+            grid-template-columns: 300px 1fr 350px;
+            gap: 1px;
+            background: var(--border);
+        }
+
+        .pane {
+            background: var(--bg);
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            min-height: 0;
+            height: 100%;
+        }
+
+        .pane-header {
+            padding: 10px 15px;
+            background: rgba(255,255,255,0.03);
+            border-bottom: 1px solid var(--border);
+            font-size: 11px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: var(--muted);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        /* --- Status Pane (Left) --- */
+        .status-content { padding: 15px; }
+        .hp-group { margin-bottom: 20px; }
+        .hp-label { font-size: 12px; margin-bottom: 5px; display: flex; justify-content: space-between; }
+        .hp-bar-bg { height: 6px; background: #1a1a1a; border-radius: 3px; overflow: hidden; }
+        .hp-bar-fill { height: 100%; width: 100%; transition: width 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+        
+        .hp-web { background: var(--primary); box-shadow: 0 0 10px var(--primary); }
+        .hp-boss { background: var(--danger); box-shadow: 0 0 10px var(--danger); }
+
+        .intel-box {
+            margin-top: 30px;
+            background: rgba(112, 0, 255, 0.05);
+            border: 1px solid rgba(112, 0, 255, 0.2);
+            padding: 15px;
+            border-radius: 4px;
+            font-size: 12px;
+            line-height: 1.5;
+        }
+
+        /* --- Editor Pane (Center) --- */
+        .editor-tabs {
+            display: flex;
+            background: #0a0f19;
+            border-bottom: 1px solid var(--border);
+        }
+        .tab {
+            padding: 10px 20px;
+            font-size: 12px;
+            cursor: pointer;
+            border-right: 1px solid var(--border);
+            color: var(--muted);
+            transition: all 0.2s;
+        }
+        .tab.active {
+            background: var(--bg);
+            color: var(--primary);
+            border-bottom: 2px solid var(--primary);
+        }
+        #editor-container { flex: 1; }
+
+        /* --- Tactical Feed (Right) --- */
+        .feed-content {
+            flex: 1;
+            padding: 10px;
+            font-size: 11px;
+            overflow-y: auto;
+            background: #07090f;
+            min-height: 0;
+            margin-bottom: auto;
+        }
+        .log-entry {
+            margin-bottom: 8px;
+            padding: 6px;
+            border-left: 2px solid var(--muted);
+            background: rgba(255,255,255,0.02);
+            animation: fadeIn 0.3s ease-out;
+        }
+        @keyframes fadeIn { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: translateX(0); } }
+        .log-entry.critical { border-color: var(--danger); color: #ff809d; font-weight: bold; }
+        .log-entry.success { border-color: var(--success); color: #a0ffcf; }
+        .log-entry.intel { border-color: var(--accent); color: var(--accent); }
+
+        .console-pane {
+            height: 200px;
+            border-top: 1px solid var(--border);
+            background: #030406;
+            padding: 10px;
+            font-size: 12px;
+            overflow-y: auto;
+            color: #00ff41;
+        }
+
+        /* --- Controls --- */
+        .controls {
+            padding: 15px 20px;
+            background: #0a0f19;
+            border-top: 1px solid var(--border);
+            display: flex;
+            gap: 15px;
+            align-items: center;
+            flex-shrink: 0;
+            z-index: 10;
+        }
+        .btn {
+            background: transparent;
+            border: 1px solid var(--primary);
+            color: var(--primary);
+            padding: 8px 18px;
+            font-family: inherit;
+            font-size: 12px;
+            cursor: pointer;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            transition: all 0.2s;
+            border-radius: 2px;
+        }
+        .btn:hover { background: rgba(0, 242, 255, 0.1); box-shadow: 0 0 15px rgba(0, 242, 255, 0.3); }
+        .btn.active { background: var(--primary); color: #000; font-weight: bold; }
+        .btn-run { border-color: var(--success); color: var(--success); }
+        .btn-run:hover { background: rgba(0, 255, 136, 0.1); }
+        .btn-stop { border-color: var(--danger); color: var(--danger); }
+
+        .badge {
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-size: 9px;
+            font-weight: bold;
+            margin-right: 5px;
+        }
+        .badge-danger { background: var(--danger); color: #fff; }
+        .badge-primary { background: var(--primary); color: #000; }
+
+        /* Scrollbar */
+        ::-webkit-scrollbar { width: 5px; height: 5px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 5px; }
+        ::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+    </style>
+</head>
+<body>
+    <div class="top-bar">
+        <div class="brand"><i class="fas fa-terminal"></i> BATTLE_NET // CHAMBER_V2</div>
+        <div style="font-size: 12px; color: var(--muted);">TEAM_{{ team_id }} // SESSION_ACTIVE</div>
+        <div class="actions">
+            <button class="btn btn-stop" onclick="window.close()"><i class="fas fa-times"></i> Exit Chamber</button>
+        </div>
+    </div>
+
+    <div class="main-container" id="main-view">
+        <!-- Status Pane -->
+        <div class="pane">
+            <div class="pane-header">Integrity Status <i class="fas fa-shield-alt"></i></div>
+            <div class="status-content">
+                <div class="hp-group">
+                    <div class="hp-label"><span>CORE INTEGRITY</span> <span id="team-hp-val">100%</span></div>
+                    <div class="hp-bar-bg"><div id="team-hp-fill" class="hp-bar-fill hp-web" style="width: 100%"></div></div>
+                </div>
+
+                <div class="hp-group">
+                    <div class="hp-label"><span>BOSS_TEAM_0_HP</span> <span id="boss-hp-val">100%</span></div>
+                    <div class="hp-bar-bg"><div id="boss-hp-fill" class="hp-bar-fill hp-boss" style="width: 100%"></div></div>
+                </div>
+
+                <div class="intel-box" id="intel-panel">
+                    <div style="color: var(--primary); margin-bottom: 10px; font-weight: bold;">LIVE TARGET INTEL:</div>
+                    <div id="intel-target-service" style="font-size: 14px; color: #fff; margin-bottom: 10px;">SCANNING...</div>
+                    <div id="intel-vulns-list" style="display: grid; gap: 8px;"></div>
+                </div>
+
+                <!-- NEW: Permanent Vulnerability Matrix -->
+                <div style="margin-top: 20px; font-size: 9px; opacity: 0.8; border-top: 1px solid var(--border); padding-top: 10px;">
+                    <div style="color: var(--cyan); margin-bottom: 5px; font-weight: bold;">SYSTEM VULNERABILITY MATRIX:</div>
+                    <table style="width: 100%; border-collapse: collapse; color: #91a4b8;">
+                        <tr style="border-bottom: 1px solid #1a2a3a;"><td>WEB</td><td>sqli, xss, auth_bypass</td></tr>
+                        <tr style="border-bottom: 1px solid #1a2a3a;"><td>API</td><td>insecure_ep, cmd_inject, idor</td></tr>
+                        <tr style="border-bottom: 1px solid #1a2a3a;"><td>FILE</td><td>path_traversal, exec_upload</td></tr>
+                        <tr><td>DB</td><td>sqli, priv_esc</td></tr>
+                    </table>
+                </div>
+
+                <div style="margin-top: 30px;">
+                    <div class="pane-header" style="background: transparent; border: none; padding-left: 0;">Combat Mode</div>
+                    <div style="display: grid; gap: 10px; margin-top: 10px;">
+                        <button class="btn" id="btn-mode-defense" onclick="setMode('defense')">Defense Sparring</button>
+                        <button class="btn" id="btn-mode-attack" onclick="setMode('attack')">Attack Sparring</button>
+                        <button class="btn" id="btn-mode-off" onclick="setMode('off')">Deactivate AI</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Editor Pane -->
+        <div class="pane" style="background: #1e1e1e;">
+            <div class="editor-tabs" id="file-tabs">
+                <!-- Dynamic Tabs for all languages -->
+            </div>
+            <div id="editor-container"></div>
+            <div class="console-pane" id="console-out">
+                [SYSTEM] COMBAT_IDE v4.0 INITIALIZED.
+            </div>
+        </div>
+
+        <!-- Tactical Feed -->
+        <div class="pane">
+            <div class="pane-header">Tactical Log Feed <span id="feed-status" style="color: var(--success);">● LIVE</span></div>
+            <div class="feed-content" id="log-feed">
+                <!-- Logs will be injected here -->
+            </div>
+            <div class="controls">
+                <button class="btn btn-run" id="btn-run" onclick="runCode()">
+                    <i class="fas fa-play"></i> Sync & Run
+                </button>
+                <button class="btn btn-stop" id="btn-stop" onclick="stopBot()">
+                    <i class="fas fa-stop"></i> Terminate
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/monaco-editor/0.45.0/min/vs/loader.js"></script>
+    <script>
+        let editor;
+        let currentFile = 'attacker.py';
+        let teamId = "{{ team_id }}";
+        let lastLogSize = 0;
+        let contextData = null;
+
+        const LANGUAGES = ['py', 'js', 'go', 'java', 'c', 'sh'];
+
+        function initTabs() {
+            const container = document.getElementById('file-tabs');
+            container.innerHTML = '';
+            
+            // Attacker Group
+            LANGUAGES.forEach(ext => {
+                const fname = `attacker.${ext}`;
+                const div = document.createElement('div');
+                div.className = 'tab';
+                div.id = `tab-${fname.replace('.', '-')}`;
+                div.textContent = fname;
+                div.onclick = () => switchFile(fname);
+                container.appendChild(div);
+            });
+
+            // Divider
+            const sep = document.createElement('div');
+            sep.style.width = '2px'; sep.style.background = 'var(--border)';
+            container.appendChild(sep);
+
+            // Defender Group
+            LANGUAGES.forEach(ext => {
+                const fname = `defender.${ext}`;
+                const div = document.createElement('div');
+                div.className = 'tab';
+                div.id = `tab-${fname.replace('.', '-')}`;
+                div.textContent = fname;
+                div.onclick = () => switchFile(fname);
+                container.appendChild(div);
+            });
+        }
+
+        require.config({ paths: { vs: 'https://cdn.jsdelivr.net/npm/monaco-editor@0.45.0/min/vs' } });
+        require(['vs/editor/editor.main'], async function () {
+            initTabs();
+            editor = monaco.editor.create(document.getElementById('editor-container'), {
+                value: '',
+                language: 'python',
+                theme: 'vs-dark',
+                automaticLayout: true,
+                fontSize: 14,
+                fontFamily: 'JetBrains Mono',
+                minimap: { enabled: false }
+            });
+
+            await switchFile('attacker.py');
+            editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => saveCode());
+        });
+
+        async function switchFile(filename) {
+            if (editor) {
+                await saveCode();
+                currentFile = filename;
+                
+                document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+                const activeTab = document.getElementById(`tab-${filename.replace('.', '-')}`);
+                if (activeTab) activeTab.classList.add('active');
+
+                const res = await fetch(`/api/raw_file/${filename}`);
+                const content = await res.text();
+                editor.setValue(content);
+                
+                const ext = filename.split('.').pop();
+                const monacoLang = ext === 'py' ? 'python' : (ext === 'sh' ? 'shell' : (ext === 'js' ? 'javascript' : ext));
+                monaco.editor.setModelLanguage(editor.getModel(), monacoLang);
+                
+                // Reset log polling for new bot
+                lastLogSize = 0;
+            }
+        }
+
+        async function saveCode() {
+            if (!editor) return;
+            const content = editor.getValue();
+            await fetch(`/api/save_raw/${currentFile}`, {
+                method: 'POST',
+                body: content
+            });
+        }
+
+        async function runCode() {
+            await saveCode();
+            const botType = currentFile.split('.')[0];
+            const res = await fetch(`/api/run/${botType}`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ filename: currentFile })
+            });
+            const data = await res.json();
+            if (data.ok) {
+                logToConsole(`[INIT] ${botType.toUpperCase()} SUBPROCESS SPAWNED. PID: ${data.pid}`);
+            } else {
+                logToConsole(`[CRITICAL_FAILURE] EXECUTION_FAULT: ${data.error}`, true);
+            }
+        }
+
+        async function stopBot() {
+            const botType = currentFile.split('.')[0];
+            const res = await fetch(`/api/stop/${botType}`, { method: 'POST' });
+            logToConsole(`[SIGTERM] ${botType.toUpperCase()} PROCESS KILLED BY USER.`);
+        }
+
+        function logToConsole(msg, isErr = false) {
+            const out = document.getElementById('console-out');
+            const div = document.createElement('div');
+            
+            // Hardcore error formatting
+            if (isErr || msg.toLowerCase().includes('error') || msg.toLowerCase().includes('exception')) {
+                div.style.color = 'var(--danger)';
+                div.style.background = 'rgba(255,0,60,0.1)';
+                div.innerHTML = `<span class="badge badge-danger">FAULT</span> ${msg}`;
+            } else {
+                div.style.color = '#00ff41';
+                div.textContent = `> ${msg}`;
+            }
+            
+            out.appendChild(div);
+            out.scrollTop = out.scrollHeight;
+        }
+
+        async function setMode(mode) {
+            const res = await fetch('/api/training/toggle', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ enable: mode !== 'off', mode: mode })
+            });
+            updateModeUI(mode);
+        }
+
+        function updateModeUI(mode) {
+            document.querySelectorAll('.btn').forEach(b => b.classList.remove('active'));
+            const btn = document.getElementById(`btn-mode-${mode}`);
+            if (btn) btn.classList.add('active');
+        }
+
+        function addTacticalLog(msg, type = 'normal') {
+            const feed = document.getElementById('log-feed');
+            const entry = document.createElement('div');
+            entry.className = `log-entry ${type}`;
+            
+            const time = new Date().toLocaleTimeString().split(' ')[0];
+            entry.innerHTML = `<span style="color: var(--muted)">[${time}]</span> ${msg}`;
+            
+            feed.prepend(entry);
+            if (feed.children.length > 50) feed.lastChild.remove();
+        }
+
+        let lastTeamHp = 100;
+        let lastBossHp = 100;
+
+        async function poll() {
+            try {
+                // Poll Status
+                const sRes = await fetch('/api/training/status');
+                const sData = await sRes.json();
+
+                const teamHp = Math.round(sData.team_hp || 0);
+                const bossHp = Math.round(sData.hp || 0);
+
+                document.getElementById('team-hp-fill').style.width = teamHp + '%';
+                document.getElementById('team-hp-val').textContent = teamHp + '%';
+                document.getElementById('boss-hp-fill').style.width = bossHp + '%';
+                document.getElementById('boss-hp-val').textContent = bossHp + '%';
+
+                // Only log significant events
+                const status = (sData.status || "").toUpperCase();
+                if (status && status !== "IDLE" && status !== "OFFLINE" && !status.includes("CHAMBER IDLE")) {
+                    const isHit = status.includes("CRITICAL") || status.includes("UNDER ATTACK") || status.includes("SUCCESS");
+                    addTacticalLog(sData.status, isHit ? 'critical' : 'success');
+                    
+                    if (isHit && (teamHp < lastTeamHp || bossHp < lastBossHp)) {
+                        triggerGlitch();
+                    }
+                }
+
+                updateModeUI(sData.mode);
+                
+                // --- Dynamic Intel Update ---
+                if (!contextData) {
+                    const cRes = await fetch('/api/context');
+                    contextData = await cRes.json();
+                }
+
+                const intelSvc = document.getElementById('intel-target-service');
+                const intelList = document.getElementById('intel-vulns-list');
+                
+                // Get active service from orchestrator if possible
+                const currRes = await fetch(`${contextData.active_service_url}`);
+                const currData = await currRes.json();
+                const activeSvc = currData.active_service || "web";
+
+                intelSvc.textContent = `TARGET_SYSTEM: ${activeSvc.toUpperCase()}`;
+                
+                if (contextData.vulnerability_db && contextData.vulnerability_db[activeSvc]) {
+                    intelList.innerHTML = '';
+                    contextData.vulnerability_db[activeSvc].forEach(v => {
+                        const div = document.createElement('div');
+                        div.className = 'log-entry intel';
+                        div.style.margin = '0';
+                        div.innerHTML = `<span style="color: var(--primary)">${v.key}</span>: ${v.desc}`;
+                        intelList.appendChild(div);
+                    });
+                }
+
+                // Poll Console Logs
+                const botType = currentFile.split('.')[0];
+                const lRes = await fetch(`/api/logs/${botType}`);
+                const lData = await lRes.json();
+                if (lData.logs && lData.logs.length > lastLogSize) {
+                    const newLogs = lData.logs.slice(lastLogSize);
+                    newLogs.forEach(line => logToConsole(line.trim()));
+                    lastLogSize = lData.logs.length;
+                }
+
+                lastTeamHp = teamHp;
+                lastBossHp = bossHp;
+
+            } catch (err) {
+                console.error("Polling error", err);
+            }
+        }
+
+        function triggerGlitch() {
+            const view = document.getElementById('main-view');
+            view.classList.add('glitch-active');
+            setTimeout(() => view.classList.remove('glitch-active'), 500);
+        }
+
+        function updateIntel(mode, bossHp) {
+            const intelText = document.getElementById('intel-text');
+            if (mode === 'off') {
+                intelText.textContent = "AI DEACTIVATED. Systems in standby mode.";
+            } else if (mode === 'defense') {
+                intelText.textContent = "WARNING: Team 0 AI is analyzing your Nginx configuration. Expect BURST attacks on exposed services.";
+            } else {
+                if (bossHp > 70) {
+                    intelText.textContent = "BOSS INTEGRITY HIGH. Use SQLi or XSS payloads to find a bypass.";
+                } else {
+                    intelText.textContent = "BOSS CORE EXPOSED. Deploy heavy exploits now!";
+                }
+            }
+        }
+
+        setInterval(poll, 2000);
+        poll();
+    </script>
+</body>
+</html>

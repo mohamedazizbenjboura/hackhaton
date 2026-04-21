@@ -21,7 +21,8 @@ If you can use a web browser and run a few Docker commands, you can operate this
 - [13. Troubleshooting (beginner friendly)](#13-troubleshooting-beginner-friendly)
 - [14. Config values you can tune](#14-config-values-you-can-tune)
 - [15. Where to read next](#15-where-to-read-next)
-- [16. Quick start for a complete first run](#16-quick-start-for-a-complete-first-run)
+- [16. Perfect Training Chamber & Adversary AI (New)](#16-perfect-training-chamber--adversary-ai-new)
+- [17. Quick start for a complete first run](#17-quick-start-for-a-complete-first-run)
 
 ---
 
@@ -676,7 +677,47 @@ If host IP changes, update `SERVER_IP` env values and restart stack.
 
 ---
 
-## 16. Quick start for a complete first run
+## 16. Perfect Training Chamber & Adversary AI (New)
+
+The platform now features an immersive, professional-grade **Training Chamber** designed to push participant skills to the limit before the live battle.
+
+### 16.1 The Combat IDE
+Accessed via the **"ENTER TRAINING CHAMBER"** button in the team workspace, this dedicated UI features:
+- **Full-Screen Tactical Dashboard**: Cyberpunk aesthetic with Matrix-style CRT flicker, scanlines, and neon glowing elements.
+- **Integrated Monaco Code Editor**: Write and test `attacker.py` and `defender.py` directly within the chamber.
+- **Live Tactical Feed**: A zero-noise, high-fidelity log that reports only essential combat data:
+    - `[HIT]` Successful penetrations.
+    - `[DEFLECTED]` Blocked exploit attempts.
+    - `[CRITICAL]` High-damage events.
+- **Haptic Visual Feedback**: Visceral screen-shake and red glitch animations occur when your team integrity is compromised.
+- **Process Transparency**: Hardcore console logging with raw events like `[INIT]`, `[SIGTERM]`, and `[FAULT]`.
+
+### 16.2 Dynamic Adversary AI (V2)
+The Orchestrator now powers a sophisticated **Team 0 Boss** in the chamber:
+- **Rule-Compliant Vulnerabilities**: Team 0 is no longer a "static" target. It follows the exact same battle rotation as participants. If the slot is "Web," only Team 0's Web flags are active.
+- **Intelligent Attack Modes**:
+    - **Burst Mode**: Rapid-fire exploits that test a defender's recovery speed.
+    - **Stealth Mode**: Slow, deliberate hits that test persistent Nginx WAF rules.
+- **Adaptive Healing**: The Boss slowly restores its HP over time, requiring participants to optimize their exploit frequency for a successful takedown.
+
+### 16.3 Live Target Intel & Vulnerability Matrix
+The chamber features a **Real-Time Intel Panel** that displays the exact target keys for the current active service:
+
+| Service | Vulnerability Key | Description |
+| :--- | :--- | :--- |
+| **Web** | `sqli`, `xss`, `auth_bypass` | SQL Injection, XSS, Weak Sessions |
+| **API** | `insecure_ep`, `cmd_inject`, `idor` | Hidden Endpoints, Shell Injection, IDOR |
+| **File** | `path_traversal`, `exec_upload` | Directory Traversal, Script Upload |
+| **DB** | `sqli`, `priv_esc` | DB Manipulation, Privilege Escalation |
+
+### 16.4 Tactical Synchronization
+- **Zero-Latency HP Sync**: Visual HP bars for both teams update **instantly** the moment an `exploit_success` event is reported.
+- **Auto-Sync Execution**: The "SYNC & RUN" button performs a background code save to the team workspace before spawning the bot subprocess.
+- **Internal Tunnelling**: Bots automatically target the isolated `teamX-training-proxy`, ensuring 100% reliable local communication.
+
+---
+
+## 17. Quick start for a complete first run
 
 1. Start stack with compose.
 2. Open admin page at `http://localhost:4000`.

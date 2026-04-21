@@ -45,9 +45,9 @@ if %errorlevel%==0 (
 
 pushd "%STACK_DIR%" || exit /b 1
 
-set "SERVICE_LIST=orchestrator admin-dashboard tournament-display"
+set "SERVICE_LIST=orchestrator admin-dashboard tournament-display team0-web team0-api team0-file team0-db team0-proxy"
 for /L %%I in (1,1,10) do (
-  set "SERVICE_LIST=!SERVICE_LIST! team%%I-web team%%I-api team%%I-file team%%I-db team%%I-proxy team%%I-ide"
+  set "SERVICE_LIST=!SERVICE_LIST! team%%I-web team%%I-api team%%I-file team%%I-db team%%I-proxy team%%I-ide team%%I-training-proxy"
 )
 
 set "TEAM_COUNT=%TEAM_COUNT%"

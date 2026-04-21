@@ -45,18 +45,18 @@ hp_store: Dict[str, Dict[str, Any]] = {}
 overrides: Dict[str, Dict[str, Any]] = {}
 events: List[Dict[str, Any]] = []
 scores_cache: Dict[str, Any] = {}
-
+current_bounty: str = None
+taunts: List[Dict[str, Any]] = []
+training_sessions: Dict[str, Dict[str, Any]] = {} # team_ip -> { mode, hp, last_action }
 
 def now_ts() -> int:
     return int(time.time())
 
-
 def json_headers() -> Dict[str, str]:
     return {"Content-Type": "application/json"}
 
-
 def reset_runtime_state() -> None:
-    global current_slot, battle_started, battle_finished, battle_start_time, slot_start_time, hp_store, overrides, events, scores_cache
+    global current_slot, battle_started, battle_finished, battle_start_time, slot_start_time, hp_store, overrides, events, scores_cache, current_bounty, taunts, training_sessions
     current_slot = 0
     battle_started = False
     battle_finished = False
@@ -66,6 +66,9 @@ def reset_runtime_state() -> None:
     overrides = {}
     events = []
     scores_cache = {}
+    current_bounty = None
+    taunts = []
+    training_sessions = {}
 
     for ip in teams:
         hp_store[ip] = {
@@ -76,6 +79,156 @@ def reset_runtime_state() -> None:
             "frozen": {},
         }
         overrides[ip] = {"score_override": None, "hp_override": {}}
+        training_sessions[ip] = {"mode": "off", "hp": 100, "status": "Idle"}
+
+# --- Advanced Training / Sparring Logic (Adversary AI V2) ---
+
+def training_loop():
+    """Tactical AI: Only reports significant combat events."""
+    while True:
+        with state_lock:
+            active_sessions = [(tip, sess.copy()) for tip, sess in training_sessions.items()]
+            current_svc = SLOTS[current_slot]
+            
+        # Ensure Team 0 has current slot vulnerabilities active for anyone in training
+        if active_sessions:
+            # Force activation of current slot flags on team0-proxy
+            # This ensures they can be hit even if the main battle hasn't started
+            for vuln in VULNS.get(current_svc, []):
+                call_team("team0-proxy", "POST", team_service_path(current_svc, "/flags/activate"), {"vuln": vuln, "secret": SECRET})
+
+        for team_ip, session in active_sessions:
+            if session["mode"] == "defense":
+                # Team 0: Intelligent Aggressor
+                vulns = VULNS.get(current_svc, [])
+                if not vulns: continue
+                vuln = vulns[int(time.time() / 10) % len(vulns)]
+                is_burst = (int(time.time() / 5) % 4 == 0)
+                damage = 8 if is_burst else 4
+                attack_type = "BURST" if is_burst else "STEALTH"
+                
+                target_url = f"http://{team_ip}{team_service_path(current_svc, '/attack')}"
+                try:
+                    resp = requests.post(target_url, json={"vuln": vuln, "amount": damage}, timeout=2)
+                    if resp.ok:
+                        data = resp.json()
+                        if data.get("success"):
+                            with state_lock:
+                                hp_store[team_ip][current_svc] = max(0, hp_store[team_ip][current_svc] - damage)
+                            status_msg = f"CRITICAL: {attack_type} {vuln.upper()} exploit SUCCESS!"
+                        else:
+                            status_msg = f"DEFLECTED: {attack_type} {vuln.upper()} blocked by Shield."
+                    else:
+                        status_msg = f"SHIELD ACTIVE: HTTP {resp.status_code} - Attack Intercepted."
+                    
+                    with state_lock:
+                        if team_ip in training_sessions and training_sessions[team_ip].get("status") != status_msg:
+                            training_sessions[team_ip]["status"] = status_msg
+                except Exception:
+                    pass
+
+            elif session["mode"] == "attack":
+                # Team 0: Adaptive target. Slowly heals.
+                with state_lock:
+                    if team_ip not in training_sessions: continue
+                    training_sessions[team_ip]["hp"] = min(100, training_sessions[team_ip]["hp"] + 2)
+                    # Don't set status here to avoid clearing hit messages
+            else:
+                with state_lock:
+                    if team_ip in training_sessions and training_sessions[team_ip].get("status") != "IDLE":
+                        training_sessions[team_ip]["status"] = "IDLE"
+                        
+        time.sleep(3) 
+
+threading.Thread(target=training_loop, daemon=True).start()
+
+@app.post("/api/training/toggle")
+def toggle_training():
+    payload = request.get_json(silent=True) or {}
+    team_ip = payload.get("team_ip")
+    mode = payload.get("mode", "off") # off, attack, defense
+    
+    if not team_ip or team_ip not in teams:
+        return jsonify({"ok": False, "error": "Invalid team IP"}), 400
+    
+    if team_ip not in training_sessions:
+        training_sessions[team_ip] = {"mode": "off", "hp": 100, "status": "Idle"}
+        
+    training_sessions[team_ip]["mode"] = mode
+    return jsonify({"ok": True, "session": training_sessions[team_ip]})
+
+@app.get("/api/training/status/<team_ip>")
+def get_training_status(team_ip):
+    with state_lock:
+        session = training_sessions.get(team_ip, {"mode": "off", "hp": 100, "status": "Offline"}).copy()
+        # Add the team's own HP for the active service
+        if team_ip in hp_store:
+            service = SLOTS[current_slot]
+            team_hp_data = hp_store[team_ip].get(service, 0)
+            session["team_hp"] = (team_hp_data / MAX_HP[service]) * 100
+        else:
+            session["team_hp"] = 100
+    return jsonify(session)
+
+# --- End Sparring Logic ---
+
+# --- Mercenary & Bounty Background Logic ---
+
+def mercenary_loop():
+    """Mercenary (Team 0) attacks top teams automatically."""
+    while True:
+        if battle_started and not battle_finished:
+            try:
+                # Need to use score cache to find leaders
+                with state_lock:
+                    if not teams: continue
+                    # Find leaders excluding team0 if present
+                    potential_targets = [ip for ip in teams.keys() if ip != 'team0-proxy']
+                    if not potential_targets: continue
+                    
+                    import random
+                    target = random.choice(potential_targets)
+                    service = SLOTS[current_slot]
+                    
+                    # Attack!
+                    event = {
+                        "type": "exploit_success",
+                        "source_team_ip": "team0-proxy",
+                        "target_team_ip": target,
+                        "target_service": service,
+                        "vuln": random.choice(VULNS[service]),
+                        "hp_delta": -5,
+                        "timestamp": now_ts(),
+                        "is_mercenary": True
+                    }
+                    events.append(event)
+                    # Deduct HP locally since call_team might fail
+                    hp_store[target][service] = max(0, hp_store[target][service] - 5)
+            except Exception as e:
+                log.error("Mercenary loop error: %s", e)
+        time.sleep(20)
+
+def bounty_loop():
+    """Rotates the 'Bounty' status every 3 minutes."""
+    global current_bounty
+    while True:
+        if battle_started and not battle_finished:
+            with state_lock:
+                candidates = [ip for ip in teams.keys() if ip != 'team0-proxy']
+                if candidates:
+                    import random
+                    current_bounty = random.choice(candidates)
+                    events.append({
+                        "type": "bounty_active",
+                        "target_team_ip": current_bounty,
+                        "timestamp": now_ts()
+                    })
+        time.sleep(180)
+
+threading.Thread(target=mercenary_loop, daemon=True).start()
+threading.Thread(target=bounty_loop, daemon=True).start()
+
+# --- End Mercenary Logic ---
 
 
 def team_url(team_ip: str, path: str) -> str:
@@ -111,7 +264,12 @@ def call_team(team_ip: str, method: str, path: str, payload: Dict[str, Any] = No
 
 def activate_service_vulns(service_name: str) -> None:
     vulns = VULNS.get(service_name, [])
-    for team_ip in list(teams.keys()):
+    # Include team0-proxy as a special reference target
+    target_ips = list(teams.keys())
+    if "team0-proxy" not in target_ips:
+        target_ips.append("team0-proxy")
+        
+    for team_ip in target_ips:
         for vuln in vulns:
             call_team(
                 team_ip,
@@ -124,7 +282,11 @@ def activate_service_vulns(service_name: str) -> None:
 
 def deactivate_service_vulns(service_name: str) -> None:
     vulns = VULNS.get(service_name, [])
-    for team_ip in list(teams.keys()):
+    target_ips = list(teams.keys())
+    if "team0-proxy" not in target_ips:
+        target_ips.append("team0-proxy")
+
+    for team_ip in target_ips:
         for vuln in vulns:
             call_team(
                 team_ip,
@@ -331,6 +493,7 @@ def register():
             "frozen": {},
         }
         overrides.setdefault(ip, {"score_override": None, "hp_override": {}})
+        training_sessions.setdefault(ip, {"mode": "off", "hp": 100, "status": "Idle"})
 
     return jsonify({
         "ok": True,
@@ -482,22 +645,46 @@ def post_events():
 
     if event_type == "exploit_success" and target_team_ip and target_service in SLOTS:
         damage_amount = abs(hp_delta) if hp_delta != 0 else 8
-        resp = call_team(
-            target_team_ip,
-            "POST",
-            team_service_path(target_service, "/damage"),
-            {"amount": damage_amount, "secret": SECRET},
-            retries=3,
-        )
+        
+        # Robust check for Training Target
+        is_training = False
         with state_lock:
-            if target_team_ip in hp_store:
-                if resp and isinstance(resp, dict) and "hp" in resp:
-                    hp_store[target_team_ip][target_service] = max(0, min(MAX_HP[target_service], int(resp["hp"])))
-                else:
-                    hp_store[target_team_ip][target_service] = max(
-                        0,
-                        hp_store[target_team_ip][target_service] - damage_amount,
-                    )
+            # Check if target_team_ip contains any of our training identifiers
+            for tip, sess in training_sessions.items():
+                team_id_val = int(tip.replace("team", "").replace("-proxy", ""))
+                train_port = str(9500 + (team_id_val - 1))
+                train_host = f"team{team_id_val}-training-proxy"
+                
+                # Check target_team_ip for port OR hostname OR full URL match
+                target_str = str(target_team_ip).lower()
+                if train_port in target_str or train_host in target_str:
+                    sess["hp"] = max(0, sess["hp"] - damage_amount)
+                    vuln_name = vuln.upper() if vuln else "UNKNOWN"
+                    sess["status"] = f"Under Attack! [{vuln_name}] HP: {sess['hp']}%"
+                    is_training = True
+                    log.info("TRAINING HIT: Team %d dummy hit by %s. HP: %d", team_id_val, source_team_ip, sess["hp"])
+                    break
+        
+        if not is_training:
+            resp = call_team(
+                target_team_ip,
+                "POST",
+                team_service_path(target_service, "/damage"),
+                {"amount": damage_amount, "secret": SECRET},
+                retries=3,
+            )
+            with state_lock:
+                if target_team_ip in hp_store:
+                    # Apply HP barrier: don't go below 5% if training mode is on for this team
+                    current_hp = hp_store[target_team_ip][target_service]
+                    min_hp = 2 if training_sessions.get(target_team_ip, {}).get("mode") != "off" else 0
+                    
+                    if resp and isinstance(resp, dict) and "hp" in resp:
+                        new_hp = int(resp["hp"])
+                    else:
+                        new_hp = current_hp - damage_amount
+                    
+                    hp_store[target_team_ip][target_service] = max(min_hp, min(MAX_HP[target_service], new_hp))
 
     if event_type == "heal" and target_team_ip and target_service in SLOTS:
         heal_amount = abs(hp_delta) if hp_delta != 0 else 5
@@ -529,9 +716,15 @@ def get_events():
     return jsonify({"events": data})
 
 
-@app.get("/scores")
-def get_scores():
-    return jsonify({"scores": compute_scores()})
+@app.get("/api/context")
+def context():
+    # This is normally called by the IDE but let's make sure orchestrator has it too if needed
+    pass
+
+@app.get("/api/training/target/<team_id>")
+def get_training_target(team_id):
+    # Returns the target IP for a specific team's training
+    return jsonify({"target": f"http://{SERVER_IP}:950{int(team_id)-1}"})
 
 
 @app.post("/admin/set_hp")

@@ -35,6 +35,20 @@ x-team-db: &team-db
   restart: unless-stopped
 
 services:
+  # --- TEAM 0 (REFERENCE TEAM) ---
+  team0-web: { <<: *team-web, container_name: team0-web }
+  team0-api: { <<: *team-api, container_name: team0-api }
+  team0-file: { <<: *team-file, container_name: team0-file }
+  team0-db: { <<: *team-db, container_name: team0-db }
+  team0-proxy:
+    build: ../team-stack/nginx
+    container_name: team0-proxy
+    ports: ["9110:80"]
+    networks: [battle-net, management-net]
+    volumes:
+      - ./nginx-configs/team0.conf:/etc/nginx/conf.d/default.conf
+    restart: unless-stopped
+
   team1-web: { <<: *team-web, container_name: team1-web }
   team1-api: { <<: *team-api, container_name: team1-api }
   team1-file: { <<: *team-file, container_name: team1-file }
@@ -350,6 +364,88 @@ services:
       - SERVER_IP=${SERVER_IP:-192.168.1.100}
     restart: unless-stopped
     depends_on: [orchestrator]
+
+  # --- TRAINING PROXIES ---
+  team1-training-proxy:
+    image: nginx:alpine
+    container_name: team1-training-proxy
+    ports: ["9500:80"]
+    networks: [battle-net, management-net]
+    volumes:
+      - ./nginx-configs/team1-training.conf:/etc/nginx/conf.d/default.conf
+    restart: unless-stopped
+  team2-training-proxy:
+    image: nginx:alpine
+    container_name: team2-training-proxy
+    ports: ["9501:80"]
+    networks: [battle-net, management-net]
+    volumes:
+      - ./nginx-configs/team2-training.conf:/etc/nginx/conf.d/default.conf
+    restart: unless-stopped
+  team3-training-proxy:
+    image: nginx:alpine
+    container_name: team3-training-proxy
+    ports: ["9502:80"]
+    networks: [battle-net, management-net]
+    volumes:
+      - ./nginx-configs/team3-training.conf:/etc/nginx/conf.d/default.conf
+    restart: unless-stopped
+  team4-training-proxy:
+    image: nginx:alpine
+    container_name: team4-training-proxy
+    ports: ["9503:80"]
+    networks: [battle-net, management-net]
+    volumes:
+      - ./nginx-configs/team4-training.conf:/etc/nginx/conf.d/default.conf
+    restart: unless-stopped
+  team5-training-proxy:
+    image: nginx:alpine
+    container_name: team5-training-proxy
+    ports: ["9504:80"]
+    networks: [battle-net, management-net]
+    volumes:
+      - ./nginx-configs/team5-training.conf:/etc/nginx/conf.d/default.conf
+    restart: unless-stopped
+  team6-training-proxy:
+    image: nginx:alpine
+    container_name: team6-training-proxy
+    ports: ["9505:80"]
+    networks: [battle-net, management-net]
+    volumes:
+      - ./nginx-configs/team6-training.conf:/etc/nginx/conf.d/default.conf
+    restart: unless-stopped
+  team7-training-proxy:
+    image: nginx:alpine
+    container_name: team7-training-proxy
+    ports: ["9506:80"]
+    networks: [battle-net, management-net]
+    volumes:
+      - ./nginx-configs/team7-training.conf:/etc/nginx/conf.d/default.conf
+    restart: unless-stopped
+  team8-training-proxy:
+    image: nginx:alpine
+    container_name: team8-training-proxy
+    ports: ["9507:80"]
+    networks: [battle-net, management-net]
+    volumes:
+      - ./nginx-configs/team8-training.conf:/etc/nginx/conf.d/default.conf
+    restart: unless-stopped
+  team9-training-proxy:
+    image: nginx:alpine
+    container_name: team9-training-proxy
+    ports: ["9508:80"]
+    networks: [battle-net, management-net]
+    volumes:
+      - ./nginx-configs/team9-training.conf:/etc/nginx/conf.d/default.conf
+    restart: unless-stopped
+  team10-training-proxy:
+    image: nginx:alpine
+    container_name: team10-training-proxy
+    ports: ["9509:80"]
+    networks: [battle-net, management-net]
+    volumes:
+      - ./nginx-configs/team10-training.conf:/etc/nginx/conf.d/default.conf
+    restart: unless-stopped
 
 volumes:
   team1-code:

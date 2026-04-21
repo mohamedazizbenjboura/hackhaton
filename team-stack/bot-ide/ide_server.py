@@ -85,6 +85,15 @@ def index():
     )
 
 
+@app.get("/chamber")
+def chamber():
+    return render_template(
+        "chamber.html",
+        team_id=TEAM_ID,
+        team_name=TEAM_NAME,
+    )
+
+
 @app.get("/api/files")
 def list_files():
     try:
@@ -120,16 +129,27 @@ def stop_existing(bot_name: str):
     proc = processes.get(bot_name)
     if proc and proc.poll() is None:
         try:
-            proc.kill()
+            proc.terminate()
+            time.sleep(0.2)
+            if proc.poll() is None:
+                proc.kill()
         except Exception:
             pass
     processes[bot_name] = None
 
 
+@app.post("/api/stop/<bot_name>")
+def stop_bot(bot_name):
+    # Normalize bot_name for multi-language support
+    slot = "attacker" if "attacker" in bot_name.lower() else "defender"
+    was_running = processes.get(slot) is not None and processes[slot].poll() is None
+    stop_existing(slot)
+    return jsonify({"ok": True, "bot": slot, "was_running": was_running})
+
+
 @app.post("/api/run/<bot_name>")
 def run_bot(bot_name):
-    if bot_name not in ("attacker", "defender"):
-        return jsonify({"error": "invalid bot name"}), 400
+    slot = "attacker" if "attacker" in bot_name.lower() else "defender"
 
     payload = request.get_json(silent=True) or {}
     filename = payload.get("filename", f"{bot_name}.py")
@@ -144,6 +164,8 @@ def run_bot(bot_name):
     if not cmd_builder:
         return jsonify({"error": f"unsupported extension: {ext}"}), 400
 
+    training_target = f"http://team{TEAM_ID}-training-proxy"
+
     env = os.environ.copy()
     env.update(
         {
@@ -155,16 +177,23 @@ def run_bot(bot_name):
             "TEAM_NAME": TEAM_NAME,
             "MY_TARGET": f"http://{SERVER_IP}:{MY_PROXY_PORT}",
             "ORCH": ORCHESTRATOR_URL,
+            "PYTHONUNBUFFERED": "1",
+            "IS_TRAINING": "1",
+            "TRAINING_TARGET": training_target
         }
     )
 
     try:
+        # Use full path with extension to avoid executing directories
+        cmd = cmd_builder(str(filepath))
         proc = subprocess.Popen(
-            cmd_builder(str(filepath)),
+            cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             cwd=str(WORKSPACE),
             env=env,
+            bufsize=1, # Line buffered
+            universal_newlines=False
         )
         processes[bot_name] = proc
         output_logs[bot_name] = []
@@ -174,20 +203,12 @@ def run_bot(bot_name):
         return jsonify({"error": str(exc)}), 500
 
 
-@app.post("/api/stop/<bot_name>")
-def stop_bot(bot_name):
-    if bot_name not in ("attacker", "defender"):
-        return jsonify({"error": "invalid bot name"}), 400
-    was_running = processes.get(bot_name) is not None and processes[bot_name].poll() is None
-    stop_existing(bot_name)
-    return jsonify({"ok": True, "bot": bot_name, "was_running": was_running})
-
-
 @app.get("/api/logs/<bot_name>")
 def get_logs(bot_name):
-    proc = processes.get(bot_name)
+    slot = "attacker" if "attacker" in bot_name.lower() else "defender"
+    proc = processes.get(slot)
     running = proc is not None and proc.poll() is None
-    return jsonify({"logs": output_logs.get(bot_name, []), "running": running})
+    return jsonify({"logs": output_logs.get(slot, []), "running": running})
 
 
 @app.get("/api/status")
@@ -197,6 +218,55 @@ def status():
         proc = processes.get(name)
         bots[name] = {"running": proc is not None and proc.poll() is None, "pid": proc.pid if proc else None}
     return jsonify({"team_id": TEAM_ID, "team_name": TEAM_NAME, "bots": bots})
+
+
+@app.post("/api/training/toggle")
+def toggle_training():
+    payload = request.get_json(silent=True) or {}
+    enable = payload.get("enable", False)
+    mode = payload.get("mode", "defense" if enable else "off")
+    try:
+        resp = requests.post(
+            f"{ORCHESTRATOR_URL}/api/training/toggle",
+            json={"team_ip": f"team{TEAM_ID}-proxy", "mode": mode},
+            timeout=5
+        )
+        return jsonify(resp.json()) if resp.ok else jsonify({"error": "Orchestrator error"}), resp.status_code
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
+
+
+@app.get("/api/training/status")
+def training_status():
+    try:
+        resp = requests.get(f"{ORCHESTRATOR_URL}/api/training/status/team{TEAM_ID}-proxy", timeout=3)
+        return jsonify(resp.json()) if resp.ok else jsonify({"error": "Offline"}), resp.status_code
+    except Exception:
+        return jsonify({"mode": "off", "hp": 100, "status": "Offline"}), 200
+
+
+@app.get("/api/raw_file/<filename>")
+def get_raw_file(filename):
+    """Specialized endpoint for the Training Chamber editor."""
+    path = WORKSPACE / Path(filename).name
+    try:
+        if not path.exists():
+            # Create default if missing
+            default_content = f"# Training {filename}\nimport requests\nimport time\n\n# Your logic here..."
+            path.write_text(default_content)
+        return path.read_text(encoding="utf-8")
+    except Exception as exc:
+        return str(exc), 500
+
+
+@app.post("/api/save_raw/<filename>")
+def save_raw_file(filename):
+    path = WORKSPACE / Path(filename).name
+    try:
+        path.write_text(request.data.decode("utf-8"), encoding="utf-8")
+        return jsonify({"ok": True})
+    except Exception as exc:
+        return jsonify({"error": str(exc)}), 500
 
 
 @app.get("/api/context")
@@ -233,6 +303,10 @@ def context():
         normalized.append({"team_id": team_id, "name": t.get("name", t.get("team_name", "Team")), "proxy_port": proxy_port})
 
     enemy_targets = []
+    # Team-specific Training Target (The internal hostname for their isolated Team 0 proxy)
+    training_target = f"http://team{TEAM_ID}-training-proxy"
+    enemy_targets.append(training_target)
+
     for t in normalized:
         port = t.get("proxy_port")
         if port is None:
@@ -252,6 +326,27 @@ def context():
             "enemy_targets": enemy_targets,
             "active_service_url": f"{ORCHESTRATOR_URL}/current",
             "events_url": f"{ORCHESTRATOR_URL}/events",
+            "training_target": training_target,
+            "vulnerability_db": {
+                "web": [
+                    {"key": "sqli", "desc": "SQL Injection in search/login"},
+                    {"key": "xss", "desc": "Cross-Site Scripting in comments/profiles"},
+                    {"key": "auth_bypass", "desc": "Hardcoded or weak session logic"}
+                ],
+                "api": [
+                    {"key": "insecure_ep", "desc": "Hidden management endpoints"},
+                    {"key": "cmd_inject", "desc": "Shell execution via user input"},
+                    {"key": "idor", "desc": "Accessing other users' data via ID manipulation"}
+                ],
+                "file": [
+                    {"key": "path_traversal", "desc": "Reading files outside root (../../)"},
+                    {"key": "exec_upload", "desc": "Uploading and executing scripts (.php, .py)"}
+                ],
+                "db": [
+                    {"key": "sqli", "desc": "Direct database query manipulation"},
+                    {"key": "priv_esc", "desc": "Gaining admin rights via query injection"}
+                ]
+            }
         }
     )
 

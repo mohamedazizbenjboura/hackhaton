@@ -40,6 +40,17 @@
     .file-item { padding: 6px 8px; border: 1px solid #273241; border-radius: 6px; cursor: pointer; color: #c9d7e5; }
     .file-item.active { border-color: var(--cyan); background: #14273f; }
     .info { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; font-size: 12px; color: var(--muted); }
+    
+    /* Training Room Styles */
+    .training-room { margin-top: 15px; background: #1c142e; border: 1px solid #6e40c9; border-radius: 8px; padding: 10px; }
+    .training-title { font-size: 11px; text-transform: uppercase; color: #a371f7; font-weight: bold; margin-bottom: 8px; }
+    .training-hp-bar { height: 8px; background: #2d1b4d; border-radius: 4px; overflow: hidden; margin: 5px 0; }
+    .training-hp-fill { height: 100%; background: #6e40c9; transition: width 0.3s; }
+    .training-status { font-size: 11px; color: #e6edf3; margin-top: 4px; }
+    .training-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 8px; }
+    .train-btn { padding: 4px; font-size: 10px; background: #3c2463; border: 1px solid #6e40c9; color: #fff; cursor: pointer; border-radius: 4px; }
+    .train-btn.active { background: #6e40c9; box-shadow: 0 0 5px #6e40c9; }
+
     #editor { position: absolute; inset: 0; }
     .log { border-right: 1px solid var(--line); display: grid; grid-template-rows: 30px 1fr; }
     .log:last-child { border-right: none; }
@@ -56,6 +67,7 @@
       <div class="tabs">
         <div id="tab-attacker" class="tab active">Attacker</div>
         <div id="tab-defender" class="tab">Defender</div>
+        <div id="tab-intel" class="tab">Vulnerabilities</div>
       </div>
       <div class="actions">
         <select id="langSelect">
@@ -79,6 +91,20 @@
         <button class="small-btn" id="newFileBtn">New File</button>
       </div>
       <div id="fileList" class="file-list"></div>
+      
+      <!-- Training Room Link only -->
+      <div style="margin-top: 15px;">
+        <button class="train-btn" style="width:100%; height: 40px; background: #6e40c9; font-weight: bold; border: 1px solid #a371f7; box-shadow: 0 0 10px rgba(110, 64, 201, 0.4);" onclick="window.open('/chamber', '_blank')">ENTER TRAINING CHAMBER</button>
+      </div>
+
+      <!-- Vulnerability Intel Section -->
+      <div id="vulnerabilityPanel" style="margin-top: 15px; background: #0b1118; border: 1px solid var(--line); border-radius: 8px; padding: 10px;">
+        <div style="font-size: 11px; text-transform: uppercase; color: var(--cyan); font-weight: bold; margin-bottom: 8px;">Vulnerability Intel</div>
+        <div id="vulnListContent" style="font-size: 10px; display: grid; gap: 6px;">
+          Scanning database...
+        </div>
+      </div>
+
       <div class="info" id="contextPanel">Loading context...</div>
     </div>
 
@@ -215,7 +241,7 @@
 
     async function pollStatus() {
       try {
-        await Promise.all([pollLogs('attacker'), pollLogs('defender')]);
+        await Promise.all([pollLogs('attacker'), pollLogs('defender'), pollTrainingStatus()]);
       } catch (_) {}
     }
 
@@ -239,10 +265,41 @@
       alert('Context copied');
     }
 
-    function switchTab(tab) {
+    async function switchTab(tab) {
       currentTab = tab;
       document.getElementById('tab-attacker').classList.toggle('active', tab === 'attacker');
       document.getElementById('tab-defender').classList.toggle('active', tab === 'defender');
+      document.getElementById('tab-intel').classList.toggle('active', tab === 'intel');
+      
+      if (tab === 'intel') {
+        const intelTxt = contextData ? JSON.stringify(contextData.vulnerability_db, null, 2) : 'No data';
+        model.setValue(`# Vulnerability Database // Combat Matrix\n\n${intelTxt}`);
+        monaco.editor.setModelLanguage(model, 'markdown');
+      } else {
+        if (currentFile) await loadFile(currentFile);
+      }
+    }
+
+    async function setTrainingMode(mode) {
+      try {
+        await api('/api/training/toggle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enable: mode !== 'off', mode: mode })
+        });
+      } catch (err) {
+        alert('Toggle failed: ' + err.message);
+      }
+    }
+
+    async function pollTrainingStatus() {
+      try {
+        const data = await api('/api/training/status');
+        const hp = data.hp || 0;
+        const teamHp = data.team_hp || 0;
+        const status = data.status || 'Offline';
+        const mode = data.mode || 'off';
+      } catch (_) {}
     }
 
     async function loadContext() {
@@ -251,9 +308,29 @@
         document.getElementById('contextPanel').innerHTML = [
           `<div><strong>My proxy:</strong> ${contextData.my_proxy}</div>`,
           `<div><strong>Orchestrator:</strong> ${contextData.orchestrator}</div>`,
-          `<div><strong>Enemy targets:</strong></div>`,
+          `<div style="margin-top:8px; color: #6e40c9;"><strong>Training Target:</strong></div>`,
+          `<div style="color: #6e40c9;">${contextData.training_target}</div>`,
+          `<div style="margin-top:8px;"><strong>Enemy targets:</strong></div>`,
           `<div>${(contextData.enemy_targets || []).join('<br>') || 'none'}</div>`
         ].join('');
+
+        // Populate Sidebar Vulnerability Intel
+        if (contextData.vulnerability_db) {
+          const vulnContent = document.getElementById('vulnListContent');
+          vulnContent.innerHTML = '';
+          Object.entries(contextData.vulnerability_db).forEach(([svc, vulns]) => {
+            const group = document.createElement('div');
+            group.style.marginBottom = '8px';
+            group.innerHTML = `<div style="color: #fff; font-weight:bold; border-bottom: 1px solid #2a3545; margin-bottom:4px;">${svc.toUpperCase()}</div>`;
+            vulns.forEach(v => {
+              const item = document.createElement('div');
+              item.style.color = 'var(--muted)';
+              item.innerHTML = `<span style="color: var(--cyan)">${v.key}</span>: ${v.desc}`;
+              group.appendChild(item);
+            });
+            vulnContent.appendChild(group);
+          });
+        }
       } catch (err) {
         document.getElementById('contextPanel').textContent = `Context error: ${err.message}`;
       }
